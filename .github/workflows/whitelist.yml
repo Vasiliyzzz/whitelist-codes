@@ -1,0 +1,33 @@
+name: whitelist
+on:
+  push:
+    branches: [main]
+    paths: [list.txt]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: whitelist
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Make pictures from list.txt
+        run: |
+          tr -d '\r' < list.txt | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' > /tmp/lines || true
+          grep -E '^[0-9]{5}-[0-9]{5}$' /tmp/lines | sort -u > /tmp/codes || true
+          bad=$(grep -vcE '^[0-9]{5}-[0-9]{5}$' /tmp/lines || true)
+          if [ ! -s /tmp/codes ]; then echo "::error::list.txt has no codes, nothing changed"; exit 1; fi
+          for f in [0-9]*-[0-9]*.png; do
+            [ -e "$f" ] || continue
+            grep -qx "${f%.png}" /tmp/codes || git rm -q "$f"
+          done
+          while read -r c; do [ -e "$c.png" ] || cp ok.png "$c.png"; done < /tmp/codes
+          git add -A
+          git config user.name whitelist-bot
+          git config user.email whitelist-bot@users.noreply.github.com
+          if ! git diff --cached --quiet; then git commit -qm "Update from list.txt"; git push -q; fi
+          echo "players: $(wc -l < /tmp/codes)"
+          if [ "$bad" -gt 0 ]; then echo "::error::list.txt has $bad wrong line(s), a code looks like 12345-67890"; exit 1; fi
